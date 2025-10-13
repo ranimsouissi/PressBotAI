@@ -1,0 +1,11 @@
+fastapi
+uvicorn
+requests
+feedparser
+firebase-admin
+nltk
+react
+firebase
+axios
+bs4
+firebase-admin

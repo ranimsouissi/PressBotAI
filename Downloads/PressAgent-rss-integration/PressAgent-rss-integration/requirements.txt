@@ -1,0 +1,15 @@
+fastapi
+uvicorn
+requests
+feedparser
+firebase-admin
+nltk / spacy (NLP)
+react
+firebase
+axios
+gensim
+torch
+transformers
+farasa
+nltk
+langdetect
