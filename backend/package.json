@@ -1,0 +1,6 @@
+{
+  "dependencies": {
+    "natural": "^8.1.0",
+    "react-router-dom": "^7.9.4"
+  }
+}

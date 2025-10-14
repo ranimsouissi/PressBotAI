@@ -3,7 +3,38 @@ uvicorn
 requests
 feedparser
 firebase-admin
-nltk / spacy (NLP)
+nltk
 react
 firebase
 axios
+bs4
+firebase-admin
+contractions
+num2words
+unidecode*
+pydantic[email]
+python-multipart
+chomadb
+npm
+langchain
+ollama
+# Core
+fastapi uvicorn pydantic python-dotenv
+
+# LangChain + document loaders
+langchain langchain-community
+
+# Chroma vectorstore
+chromadb
+
+# Ollama embeddings / LLM interface
+langchain-ollama
+
+# PDF / Markdown / CSV processing
+pymupdf unstructured pandas
+
+# Optional / utils
+python-multipart requests
+ langdetect
+python-dotenv
+natural

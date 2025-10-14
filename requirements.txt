@@ -7,3 +7,4 @@ nltk / spacy (NLP)
 react
 firebase
 axios
+react-router-dom
