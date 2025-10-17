@@ -5,6 +5,7 @@ import {
   GoogleAuthProvider,
   signInWithRedirect,
   getRedirectResult,
+  signInWithPopup, 
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   updateProfile,
@@ -44,6 +45,7 @@ export {
   getRedirectResult,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
+  signInWithPopup,
   updateProfile,
   signOut,
   onAuthStateChanged

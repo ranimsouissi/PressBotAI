@@ -3,7 +3,7 @@ import {
   getAuth, 
   signInWithEmailAndPassword, 
   createUserWithEmailAndPassword,
-  signInWithPopup,
+  signInWithPopup, 
   signInWithRedirect,
   getRedirectResult,
   GoogleAuthProvider,
@@ -42,6 +42,7 @@ export {
   createUserWithEmailAndPassword,
   signInWithRedirect,
   getRedirectResult,
+  signInWithPopup,
   logout,
   onAuthStateChanged,
   updateProfile

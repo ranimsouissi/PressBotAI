@@ -1,14 +1,13 @@
-import { useState, useEffect } from "react";
+import { useState } from "react";
 import { Newspaper } from "lucide-react";
 import {
   auth,
   provider,
-  signInWithRedirect,
-  getRedirectResult,
   createUserWithEmailAndPassword,
   signInWithEmailAndPassword,
   updateProfile
 } from "../firebase";
+import { signInWithPopup } from "firebase/auth";
 
 export default function LandingPage({ onAuthSuccess }) {
   const [isLoading, setIsLoading] = useState(false);
@@ -18,47 +17,56 @@ export default function LandingPage({ onAuthSuccess }) {
   const [name, setName] = useState("");
   const [isCreating, setIsCreating] = useState(false);
 
-  // Handle Firebase Google redirect login
-  useEffect(() => {
-    const checkRedirect = async () => {
-      setIsLoading(true);
-      try {
-        const result = await getRedirectResult(auth);
-        console.log("Redirect result:", result);
-        
-        if (result?.user) {
-          console.log("User from redirect:", result.user);
-          
-          // Call onAuthSuccess with user data
-          onAuthSuccess({
-            uid: result.user.uid,
-            email: result.user.email,
-            display_name: result.user.displayName,
-            photo_url: result.user.photoURL,
-            profileComplete: false
-          });
-        } else {
-          setIsLoading(false);
-        }
-      } catch (err) {
-        console.error("Redirect error:", err);
-        setError(err.message || "Failed to sign in with Google");
-        setIsLoading(false);
-      }
-    };
-    
-    checkRedirect();
-  }, [onAuthSuccess]);
-
   const handleGoogleSignIn = async () => {
     setIsLoading(true);
     setError("");
+    
     try {
-      console.log("Starting Google sign-in redirect...");
-      await signInWithRedirect(auth, provider);
+      console.log("🚀 Starting Google sign-in with popup...");
+      
+      // Use popup instead of redirect
+      const result = await signInWithPopup(auth, provider);
+      
+      console.log("✅ Sign-in successful:", result.user);
+      
+      // Get the ID token
+      const idToken = await result.user.getIdToken();
+      console.log("🔑 ID Token obtained");
+      
+      // Call onAuthSuccess with user data
+      onAuthSuccess({
+        uid: result.user.uid,
+        email: result.user.email,
+        display_name: result.user.displayName,
+        photo_url: result.user.photoURL,
+        profileComplete: false,
+        idToken: idToken
+      });
+      
     } catch (err) {
-      console.error("Google sign-in error:", err);
-      setError(err.message);
+      console.error("❌ Google sign-in error:", err);
+      console.error("Error code:", err.code);
+      console.error("Error message:", err.message);
+      
+      let errorMessage = "Failed to sign in with Google. ";
+      
+      if (err.code === "auth/popup-blocked") {
+        errorMessage = "Popup was blocked by your browser. Please allow popups for this site and try again.";
+      } else if (err.code === "auth/cancelled-popup-request") {
+        errorMessage = "Sign-in was cancelled. Please try again.";
+      } else if (err.code === "auth/popup-closed-by-user") {
+        errorMessage = "Sign-in window was closed before completing. Please try again.";
+      } else if (err.code === "auth/unauthorized-domain") {
+        errorMessage = "This domain is not authorized in Firebase. Please add it to Firebase Console: Authentication > Settings > Authorized domains";
+      } else if (err.code === "auth/operation-not-allowed") {
+        errorMessage = "Google sign-in is not enabled. Please enable it in Firebase Console: Authentication > Sign-in method";
+      } else if (err.code === "auth/internal-error") {
+        errorMessage = "Internal error. Please check your Firebase configuration.";
+      } else {
+        errorMessage += err.message;
+      }
+      
+      setError(errorMessage);
       setIsLoading(false);
     }
   };
@@ -77,24 +85,30 @@ export default function LandingPage({ onAuthSuccess }) {
     try {
       let userCredential;
       if (isCreating) {
+        console.log("📝 Creating new account...");
         userCredential = await createUserWithEmailAndPassword(auth, email, password);
         await updateProfile(userCredential.user, { displayName: name });
       } else {
+        console.log("🔐 Signing in...");
         userCredential = await signInWithEmailAndPassword(auth, email, password);
       }
 
       const user = userCredential.user;
+      const idToken = await user.getIdToken();
+      
+      console.log("✅ Email auth successful");
+      
       onAuthSuccess({
         uid: user.uid,
         email: user.email,
         display_name: user.displayName || name,
         photo_url: user.photoURL,
-        profileComplete: false
+        profileComplete: false,
+        idToken: idToken
       });
     } catch (err) {
-      console.error("Auth error:", err);
+      console.error("❌ Auth error:", err);
       
-      // Better error messages
       if (err.code === "auth/too-many-requests") {
         setError("Too many failed attempts. Please try again later or reset your password.");
       } else if (err.code === "auth/wrong-password") {
@@ -105,6 +119,8 @@ export default function LandingPage({ onAuthSuccess }) {
         setError("An account with this email already exists.");
       } else if (err.code === "auth/weak-password") {
         setError("Password should be at least 6 characters.");
+      } else if (err.code === "auth/invalid-email") {
+        setError("Please enter a valid email address.");
       } else {
         setError(err.message);
       }
@@ -131,7 +147,7 @@ export default function LandingPage({ onAuthSuccess }) {
           </div>
         )}
 
-        <form onSubmit={handleEmailAuth}>
+        <div>
           {isCreating && (
             <input
               type="text"
@@ -154,11 +170,16 @@ export default function LandingPage({ onAuthSuccess }) {
             placeholder="Password"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter') {
+                handleEmailAuth(e);
+              }
+            }}
             className="w-full mb-5 px-4 py-3 bg-slate-900 border border-slate-700 rounded-lg text-white placeholder-gray-500 focus:ring-2 focus:ring-cyan-500 outline-none"
           />
 
           <button
-            type="submit"
+            onClick={handleEmailAuth}
             disabled={isLoading}
             className="w-full py-3 bg-gradient-to-r from-cyan-600 to-blue-600 text-white rounded-lg font-semibold hover:shadow-lg hover:shadow-cyan-500/20 transition-all disabled:opacity-50 disabled:cursor-not-allowed"
           >
@@ -168,7 +189,7 @@ export default function LandingPage({ onAuthSuccess }) {
               ? "Create Account"
               : "Sign In"}
           </button>
-        </form>
+        </div>
 
         <div className="text-center my-4 text-gray-400 text-sm">OR</div>
 

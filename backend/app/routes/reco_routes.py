@@ -3,10 +3,27 @@ from fastapi import APIRouter, Query
 from typing import List, Dict, Tuple
 from datetime import datetime, timezone
 import math, re, os
-
+import joblib
+from sklearn.feature_extraction.text import TfidfVectorizer
 from app.core import firebase
 
 router = APIRouter(prefix="/reco", tags=["reco"])
+
+# Load the saved ML components (make sure paths are correct)
+MODEL_PATH = "LM_models/svm_model.pkl"
+VECTORIZER_PATH = "LM_models/tfidf_vectorizer.pkl"
+ENCODER_PATH = "LM_models/label_encoder.pkl"
+
+try:
+    svm_model = joblib.load(MODEL_PATH)
+    vectorizer = joblib.load(VECTORIZER_PATH)
+    label_encoder = joblib.load(ENCODER_PATH)
+    print(label_encoder.classes_)  # Add this after loading the encoder
+    print("✅ ML model loaded successfully for recommendations")
+except Exception as e:
+    print("⚠️ Could not load ML model:", e)
+    svm_model, vectorizer, label_encoder = None, None, None
+
 
 # ------------------------
 # Config (via variables d’environnement)
@@ -24,6 +41,20 @@ W_COMMENT   = float(os.getenv("RECO_W_COMMENT", "4.0"))
 # URL canonisation (même logique que chroma_store)
 _utm_re = re.compile(r"[&?](utm_[^=&]+|fbclid|gclid|mc_cid|mc_eid)=[^&]*", re.I)
 _ws_re  = re.compile(r"\s+")
+
+def classify_article(text: str) -> str:
+    """Predicts category using trained SVM text classifier."""
+    if not (svm_model and vectorizer and label_encoder):
+        return "Unknown"
+
+    if not text:
+        return "Unknown"
+
+    transformed = vectorizer.transform([text])
+    pred = svm_model.predict(transformed)
+    category = label_encoder.inverse_transform(pred)[0]
+    return category
+
 
 def canon_url(url: str) -> str:
     if not url:
@@ -66,11 +97,23 @@ def get_user_interactions(uid: str) -> List[Dict]:
     return [(d.to_dict() or {}) for d in docs]
 
 def get_feed_candidates(limit: int = 200) -> List[Dict]:
-    """Prend les articles récents (collection rss_news)."""
+    """Prend les articles récents de RSS + NewsAPI (Arabic)."""
     db = firebase.db
-    docs = db.collection("rss_news").limit(limit).stream()
-    return [(d.to_dict() or {}) for d in docs]
-
+    
+    # Fetch from RSS collection (English)
+    rss_docs = db.collection("rss_news").limit(limit).stream()
+    rss_items = [(d.to_dict() or {}) for d in rss_docs]
+    
+    # Fetch from NewsAPI collection (Arabic)
+    newsapi_docs = db.collection("newsapi_news").limit(limit).stream()
+    newsapi_items = [(d.to_dict() or {}) for d in newsapi_docs]
+    
+    # Combine both
+    all_items = rss_items + newsapi_items
+    
+    print(f"📰 Fetched: {len(rss_items)} RSS + {len(newsapi_items)} NewsAPI = {len(all_items)} total")
+    
+    return all_items
 def build_user_profile(interactions: List[Dict]) -> Dict[str, float]:
     src_score: Dict[str, float] = {}
     word_score: Dict[str, float] = {}
@@ -164,18 +207,16 @@ def mmr_diversify(cands: List[Tuple[Dict, float]], k: int) -> List[Dict]:
 
 @router.get("/for_you")
 def for_you(uid: str, k: int = Query(K_DEFAULT, ge=1, le=50)):
-    """
-    Recommandations personnalisées:
-      - Profil utilisateur (like/bookmark/view) + time decay
-      - Score contenus récents + fraîcheur
-      - Dédup URL
-      - Diversification MMR + limite par source
-    """
     inter = get_user_interactions(uid)
     profile = build_user_profile(inter)
-
+    
+    # Get user interests
+    user_doc = firebase.db.collection("users").document(uid).get()
+    user_data = user_doc.to_dict() if user_doc.exists else None
+    user_interests = [i.lower() for i in (user_data.get("interests", []) if user_data else [])]
+    
     raw_items = get_feed_candidates(limit=400)
-
+    
     seen = set()
     items: List[Dict] = []
     for it in raw_items:
@@ -183,20 +224,37 @@ def for_you(uid: str, k: int = Query(K_DEFAULT, ge=1, le=50)):
         if not link or link in seen:
             continue
         seen.add(link)
+        
+        # Classify article
+        title = it.get("title") or ""
+        summary = it.get("summary") or it.get("description") or ""
+        text = f"{title} {summary}"
+        category = classify_article(text).lower()
+        
         items.append({
-            "title": it.get("title") or "",
-            "summary": it.get("summary") or it.get("description") or "",
+            "title": title,
+            "summary": summary,
             "link": link,
             "source": it.get("source") or "",
             "published": it.get("published") or "",
             "published_iso": it.get("published_iso") or "",
+            "category": category,  # Add category
         })
-
-    scored: List[Tuple[Dict, float]] = [(it, base_score(it, profile)) for it in items]
+    
+    # Score with interest boost
+    scored: List[Tuple[Dict, float]] = []
+    for it in items:
+        score = base_score(it, profile)
+        
+        # BOOST if category matches user interests
+        if user_interests and it.get("category") in user_interests:
+            score *= 2.5  # 2.5x boost for matching interests
+        
+        scored.append((it, score))
+    
     scored.sort(key=lambda x: -x[1])
-
     diversified = mmr_diversify(scored, k=k)
-
+    
     return {
         "uid": uid,
         "generated_at": datetime.now(timezone.utc).isoformat(),
@@ -209,6 +267,52 @@ def for_you(uid: str, k: int = Query(K_DEFAULT, ge=1, le=50)):
                 "link": it["link"],
                 "source": it["source"],
                 "published": it["published"],
+                "category": it.get("category", "Unknown"),  # Include in response
             } for it in diversified
         ]
     }
+@router.get("/by_interest")
+def recommend_by_interest(uid: str, k: int = Query(10, ge=1, le=50)):
+    """
+    Recommandations basées sur les intérêts de l'utilisateur + classification ML.
+    Utilise les catégories prédites par le modèle TF-IDF + SVM.
+    """
+    db = firebase.db
+    user_doc = db.collection("users").document(uid).get()
+    user_data = user_doc.to_dict() if user_doc.exists else None
+
+    if not user_data:
+        return {"error": "User not found"}
+
+    interests = user_data.get("interests", [])
+    if not interests:
+        return {"error": "No interests found for this user"}
+
+    # Get candidate articles
+    raw_items = get_feed_candidates(limit=300)
+
+    results = []
+    for it in raw_items:
+        title = it.get("title") or ""
+        summary = it.get("summary") or it.get("description") or ""
+        text = f"{title} {summary}"
+
+        category = classify_article(text).lower()
+
+        if category in [i.lower() for i in interests]:
+            results.append({
+                "title": title,
+                "summary": summary,
+                "category": category,
+                "link": it.get("link") or it.get("url") or "",
+                "source": it.get("source") or "",
+                "published": it.get("published") or "",
+            })
+
+    return {
+        "uid": uid,
+        "count": len(results[:k]),
+        "items": results[:k]
+    }
+   
+

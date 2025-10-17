@@ -33,6 +33,7 @@ def detect_time_context(question: str) -> str:
 def fetch_recent_news(time_frame: str = "today", limit: int = 5) -> List[Dict]:
     """
     Fetch recent RSS news from Firestore based on timeframe.
+    Assumes 'published_at' is a Firestore timestamp.
     """
     now = datetime.utcnow()
     if time_frame == "today":
@@ -43,7 +44,8 @@ def fetch_recent_news(time_frame: str = "today", limit: int = 5) -> List[Dict]:
         since = now - timedelta(days=7)
 
     news_ref = db.collection("rss_news")
-    docs = news_ref.where("published_at", ">=", since.isoformat()).limit(limit).stream()
+    docs = news_ref.where("published_at", ">=", since).order_by("published_at", direction=firestore.Query.DESCENDING).limit(limit).stream()
+
     articles = []
     for doc in docs:
         data = doc.to_dict()
@@ -52,7 +54,7 @@ def fetch_recent_news(time_frame: str = "today", limit: int = 5) -> List[Dict]:
             "summary": data.get("summary"),
             "source": data.get("source"),
             "url": data.get("url"),
-            "published_at": data.get("published_at")
+            "published_at": data.get("published_at").isoformat() if data.get("published_at") else None
         })
     return articles
 
@@ -80,11 +82,18 @@ class RAGPipeline:
         # 4️⃣ LLM
         self.llm = Ollama(model="qwen2.5:3b-instruct")
 
+        # Time hint mapping for readable prompts
+        self.time_hint_map = {
+            "today": "today",
+            "yesterday": "yesterday",
+            "recent": "recent news"
+        }
+
     def _build_prompt(self, question: str, context: str, lang: str, time_hint: str = "") -> str:
-        hint_text = ""
+        hint_text = f"The following articles come from {self.time_hint_map.get(time_hint, '')}.\n" if time_hint else ""
         if lang == "fr":
             if time_hint:
-                hint_text = f"Les articles ci-dessous proviennent de {time_hint}.\n"
+                hint_text = f"Les articles ci-dessous proviennent de {self.time_hint_map.get(time_hint, '')}.\n"
             return f"""
 Tu es PressBot, assistant d’actualité fiable.
 {hint_text}
@@ -100,8 +109,6 @@ Question: {question}
 Réponds en français et ajoute une section 'Sources' avec références [1], [2], ...
 """
         else:
-            if time_hint:
-                hint_text = f"The following articles come from {time_hint}.\n"
             return f"""
 You are PressBot, a reliable news assistant.
 {hint_text}
@@ -126,17 +133,16 @@ Answer in English and add a 'Sources' section with references [1], [2], ...
         time_frame = detect_time_context(question)
         is_recent = bool(time_frame)
 
-        print(f"🔍 Question: {question}")
-        print(f"🕐 Time context detected: {time_frame}")
-
-        # ✅ Step 1: Fetch recent RSS if needed
+        # Step 1: Fetch recent RSS if needed
         extra_context = ""
         recent_sources = []
         if is_recent:
-            print(f"📡 Fetching recent RSS news ({time_frame})...")
             articles = fetch_recent_news(time_frame)
             if articles:
+                seen_urls = set()
                 for i, a in enumerate(articles, start=1):
+                    if a["url"] in seen_urls:
+                        continue
                     extra_context += f"[{i}] {a['title']} — {a['summary']}\n"
                     recent_sources.append({
                         "title": a["title"],
@@ -144,20 +150,17 @@ Answer in English and add a 'Sources' section with references [1], [2], ...
                         "source": a["source"],
                         "date": a["published_at"]
                     })
+                    seen_urls.add(a["url"])
             else:
-                print("⚠️ No recent articles found.")
                 extra_context = "No fresh RSS news available."
 
-        # ✅ Step 2: Retrieve from Chroma vectorstore
-        print("🔹 Retrieving from Chroma vectorstore...")
+        # Step 2: Retrieve from Chroma vectorstore
         docs = self.retriever.get_relevant_documents(question)
-        if not docs and not extra_context:
-            return {"answer": "Aucun contexte trouvé." if lang == "fr" else "No context found.", "sources": []}
 
-        # ✅ Step 3: Build full context
+        # Step 3: Build full context
         context_lines = []
         sources = []
-        seen_urls = set()
+        seen_urls = {s["url"] for s in recent_sources}
         for i, doc in enumerate(docs, start=1):
             text = getattr(doc, "page_content", str(doc))
             meta = getattr(doc, "metadata", {})
@@ -172,14 +175,21 @@ Answer in English and add a 'Sources' section with references [1], [2], ...
                 })
                 seen_urls.add(url)
 
-        full_context = extra_context + "\n" + "\n".join(context_lines)
+        full_context = "\n".join(filter(None, [extra_context] + context_lines))
 
-        # ✅ Step 4: Build prompt with time hint
+        if not full_context.strip():
+            return {"answer": "Aucun contexte trouvé." if lang == "fr" else "No context found.", "sources": []}
+
+        # Step 4: Build prompt with time hint
         prompt = self._build_prompt(question, full_context.strip(), lang, time_hint=time_frame)
-        print(f"🧠 Sending prompt to LLM (context length: {len(full_context)} chars)...")
 
-        # ✅ Step 5: Generate answer
-        answer = self.llm.predict(prompt).strip()
+        # Step 5: Generate answer
+        try:
+            answer = self.llm.predict(prompt).strip()
+        except Exception as e:
+            answer = "Error generating answer."
+            print(f"LLM error: {e}")
+
         MAX_CHARS = 1800
         if len(answer) > MAX_CHARS:
             answer = answer[:MAX_CHARS].rsplit("\n", 1)[0].rstrip()

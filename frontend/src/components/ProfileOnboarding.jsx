@@ -40,8 +40,8 @@ export default function ProfileOnboarding({ user, onComplete }) {
     };
 
     try {
-      const response = await fetch(`${API_BASE}/users/register`, {
-        method: 'POST',
+      const response = await fetch(`${API_BASE}/profile/${user.uid}`, {
+        method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(userProfileData),
       });

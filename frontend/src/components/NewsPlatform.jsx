@@ -3,9 +3,8 @@ import {
   Menu, X, Search, Bell, User, Bookmark, Heart, Share2,
   MessageCircle, TrendingUp, ChevronRight, Send, LogOut
 } from 'lucide-react';
-import CommentList from "./CommentList";
 
-const API_BASE = process.env.REACT_APP_API_BASE || "http://localhost:8000";
+const API_BASE = "http://localhost:8000";
 
 // --- URL normalizer (same spirit as backend) ---
 const TRACKERS = /(utm_[^=&]+|fbclid|gclid|mc_cid|mc_eid)=[^&]*/gi;
@@ -36,7 +35,7 @@ async function askRAG(question) {
     body: JSON.stringify({ question, top_k: 3 })
   });
   if (!res.ok) throw new Error(`RAG ${res.status}`);
-  return res.json(); // { answer, sources }
+  return res.json();
 }
 
 // ----- UI helpers for buttons -----
@@ -81,6 +80,16 @@ async function onShareClick(e, article) {
   }
 }
 
+// Mock CommentList component
+function CommentList({ url, currentUser, onDeleted }) {
+  return (
+    <div className="mt-8 pt-8 border-t border-slate-800">
+      <h3 className="text-lg font-semibold text-white mb-4">Comments</h3>
+      <p className="text-gray-400 text-sm">Comments section for {url}</p>
+    </div>
+  );
+}
+
 export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
   const [articles, setArticles] = useState([]);
 
@@ -94,7 +103,8 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
   const [sidebarOpen, setSidebarOpen] = useState(true);
   const [chatOpen, setChatOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState('');
-  const [activeFeed, setActiveFeed] = useState('all'); // 'all' | 'foryou'
+  const [activeFeed, setActiveFeed] = useState('all');
+  const [selectedLanguage, setSelectedLanguage] = useState('all');
 
   const [chatMessages, setChatMessages] = useState([
     { type: 'bot', text: "Hi! Ask me about the news and I'll answer with sources." }
@@ -109,9 +119,10 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
   });
 
   // --- Comments state ---
-  const [commentOpenFor, setCommentOpenFor] = useState(null); // article or null
+  const [commentOpenFor, setCommentOpenFor] = useState(null);
   const [commentText, setCommentText] = useState("");
-  const [commentCounts, setCommentCounts] = useState({}); // {url: number}
+  const [commentCounts, setCommentCounts] = useState({});
+  
   const handleCommentDeleted = (url) => {
     setCommentCounts(prev => ({
       ...prev,
@@ -153,12 +164,14 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
 
   const fetchArticles = useCallback(async () => {
     try {
-      const response = await fetch(`${API_BASE}/rss`);
-      const data = await response.json();
-      if (data.articles) {
-        const flattened = data.articles.flat();
-        setArticles(flattened);
-      }
+      const rssResponse = await fetch(`${API_BASE}/rss`);
+      const rssData = await rssResponse.json();
+      const rssArticles = rssData.articles ? rssData.articles.flat() : [];
+
+      const newsApiResponse = await fetch(`${API_BASE}/newsapi?language=ar`);
+      const newsApiArticles = await newsApiResponse.json();
+
+      setArticles([...rssArticles, ...newsApiArticles]);
     } catch (error) {
       console.error("Error fetching articles:", error);
     } finally {
@@ -166,7 +179,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     }
   }, []);
 
-  // Comments: counts batch loader
   const loadCommentCounts = useCallback(async (items) => {
     try {
       const urls = items.map(it => canonUrl(it.link)).filter(Boolean);
@@ -181,30 +193,38 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
   }, []);
 
   const fetchForYou = useCallback(async () => {
-    if (!user?.uid) return;
+    if (!user?.uid) {
+      setForYou([]);
+      return;
+    }
+    
     try {
       setRecoLoading(true);
-      const res = await fetch(`${API_BASE}/reco/for_you?uid=${encodeURIComponent(user.uid)}&k=12`);
-      if (!res.ok) throw new Error('reco failed');
+      const url = `${API_BASE}/reco/for_you?uid=${encodeURIComponent(user.uid)}&k=12`;
+      const res = await fetch(url);
+      
+      if (!res.ok) {
+        throw new Error(`reco failed: ${res.status}`);
+      }
+      
       const data = await res.json();
       const items = Array.isArray(data.items) ? data.items : [];
       setForYou(items);
 
-      // Log impression once per batch
       const key = items.map(it => canonUrl(it.link)).join("|");
       if (key && key !== lastImpressionKey && items.length > 0) {
         setLastImpressionKey(key);
         postJSON(`${API_BASE}/metrics/impression`, {
-          uid: user?.uid || null,
+          uid: user.uid,
           surface: "for_you",
           items: items.map(it => canonUrl(it.link))
-        }).catch(() => {});
+        }).catch(err => console.error("Impression log failed:", err));
       }
 
-      // Load comment counts for this batch
       if (items.length) await loadCommentCounts(items);
+      
     } catch (e) {
-      console.error(e);
+      console.error("Error in fetchForYou:", e);
       setForYou([]);
     } finally {
       setRecoLoading(false);
@@ -216,12 +236,12 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     if (user) fetchUserInteractions();
   }, [user, fetchUserInteractions, fetchArticles]);
 
-  // Load/refresh reco when switching to "For you"
   useEffect(() => {
-    if (activeFeed === 'foryou') fetchForYou();
-  }, [activeFeed, fetchForYou]);
+    if (activeFeed === 'foryou' && user?.uid) {
+      fetchForYou();
+    }
+  }, [activeFeed, user?.uid, fetchForYou]);
 
-  // Reload counts when base list changes (All / For you)
   useEffect(() => {
     const baseList = activeFeed === 'foryou' ? forYou : articles;
     if (baseList.length) loadCommentCounts(baseList);
@@ -233,7 +253,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     if (user) await saveInteraction(article, 'view');
   };
 
-  // Accept the full article to enrich metadata
   const saveInteraction = async (article, type) => {
     if (!user || !article) return;
     const articleLink = canonUrl(article.link);
@@ -267,11 +286,10 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
       }
     } catch (error) {
       console.error("Error saving interaction:", error);
-      alert("Impossible d’enregistrer l’action pour le moment.");
+      alert("Impossible d'enregistrer l'action pour le moment.");
     }
   };
 
-  // Reco click metric + open
   const onClickReco = (item) => {
     postJSON(`${API_BASE}/metrics/click`, {
       uid: user?.uid || null,
@@ -336,7 +354,7 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
         const next = [...prev];
         const idx = next.findIndex(m => m._pending === pendingId);
         if (idx !== -1) next.splice(idx, 1);
-        next.push({ type: 'bot', text: "Sorry, I couldn’t answer right now." });
+        next.push({ type: 'bot', text: "Sorry, I couldn't answer right now." });
         return next;
       });
     } finally {
@@ -344,15 +362,42 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     }
   };
 
+  // ----- Language Detection -----
+  const detectLanguage = (article) => {
+    if (article.language) {
+      return article.language.toLowerCase();
+    }
+    
+    const text = (article.title + ' ' + (article.summary || '')).toLowerCase();
+    
+    if (/[\u0600-\u06FF]/.test(text)) {
+      return 'ar';
+    }
+    
+    if (/\b(le|la|les|un|une|des|et|de|du|à|dans|pour|avec|être|avoir)\b/.test(text) || /[àâäéèêëïîôùûüÿç]/.test(text)) {
+      return 'fr';
+    }
+    
+    return 'en';
+  };
+
   // ----- Filtering & feed switch -----
   const baseList = activeFeed === 'foryou' ? forYou : articles;
+  
   const filteredList = baseList.filter(article => {
     const q = searchQuery.toLowerCase();
-    return (
+    const matchesSearch = (
       !q ||
       article.title?.toLowerCase().includes(q) ||
       article.summary?.toLowerCase().includes(q)
     );
+    
+    if (selectedLanguage === 'all') {
+      return matchesSearch;
+    }
+    
+    const articleLang = detectLanguage(article);
+    return matchesSearch && articleLang === selectedLanguage;
   });
 
   return (
@@ -393,7 +438,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                 <span className="absolute top-1 right-1 w-2 h-2 bg-cyan-500 rounded-full"></span>
               </button>
 
-              {/* User pill opens profile */}
               <button
                 type="button"
                 onClick={onOpenProfile}
@@ -415,7 +459,7 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
             </div>
           </div>
 
-          {/* Feed Switch */}
+          {/* Feed Switch & Language Filter */}
           <div className="flex items-center gap-2 pb-3">
             <button
               type="button"
@@ -436,6 +480,39 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                 {recoLoading ? 'Refreshing…' : forYou.length ? `${forYou.length} items` : 'No recommendations yet'}
               </span>
             )}
+            
+            {/* Language Filter */}
+            <div className="ml-auto flex items-center gap-2">
+              <span className="text-xs text-gray-500">Language:</span>
+              <button
+                type="button"
+                onClick={() => setSelectedLanguage('all')}
+                className={`px-3 py-1 rounded-full border text-sm transition-colors ${selectedLanguage==='all' ? 'border-cyan-500 text-cyan-400 bg-cyan-500 bg-opacity-10' : 'border-slate-700 text-gray-400 hover:border-slate-600'}`}
+              >
+                All
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedLanguage('en')}
+                className={`px-3 py-1 rounded-full border text-sm transition-colors ${selectedLanguage==='en' ? 'border-cyan-500 text-cyan-400 bg-cyan-500 bg-opacity-10' : 'border-slate-700 text-gray-400 hover:border-slate-600'}`}
+              >
+                English
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedLanguage('fr')}
+                className={`px-3 py-1 rounded-full border text-sm transition-colors ${selectedLanguage==='fr' ? 'border-cyan-500 text-cyan-400 bg-cyan-500 bg-opacity-10' : 'border-slate-700 text-gray-400 hover:border-slate-600'}`}
+              >
+                Français
+              </button>
+              <button
+                type="button"
+                onClick={() => setSelectedLanguage('ar')}
+                className={`px-3 py-1 rounded-full border text-sm transition-colors ${selectedLanguage==='ar' ? 'border-cyan-500 text-cyan-400 bg-cyan-500 bg-opacity-10' : 'border-slate-700 text-gray-400 hover:border-slate-600'}`}
+              >
+                العربية
+              </button>
+            </div>
           </div>
         </div>
       </nav>
@@ -451,23 +528,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                   {interest}
                 </div>
               ))}
-            </div>
-
-            <h2 className="text-xs font-semibold text-gray-500 uppercase mb-4 tracking-wider">Categories</h2>
-            <div className="space-y-1">
-              {categories.map(category => {
-                const Icon = category.icon;
-                return (
-                  <button
-                    type="button"
-                    key={category.id}
-                    className="w-full flex items-center space-x-3 px-4 py-3 rounded-lg hover:bg-slate-800 text-gray-400 hover:text-gray-200 transition-all"
-                  >
-                    <Icon size={18} />
-                    <span className="font-medium text-sm">{category.name}</span>
-                  </button>
-                );
-              })}
             </div>
 
             {userInteractions.bookmarks.size > 0 && (
@@ -519,7 +579,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                   </h1>
 
                   <div className="flex items-center space-x-3 mb-8 pb-8 border-b border-slate-800">
-                    {/* Like */}
                     <button
                       type="button"
                       onClick={(e) => onLikeClick(e, user, selectedArticle, saveInteraction)}
@@ -529,7 +588,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                           ? 'bg-red-500 bg-opacity-10 text-red-400 border-red-500 border-opacity-20'
                           : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-gray-400 hover:text-gray-200'
                       } ${!user ? 'opacity-60 cursor-not-allowed' : ''}`}
-                      title={!user ? 'Login to like' : 'Like'}
                     >
                       <Heart
                         size={18}
@@ -540,7 +598,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                       </span>
                     </button>
 
-                    {/* Save */}
                     <button
                       type="button"
                       onClick={(e) => onSaveClick(e, user, selectedArticle, saveInteraction)}
@@ -550,7 +607,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                           ? 'bg-cyan-500 bg-opacity-10 text-cyan-400 border-cyan-500 border-opacity-20'
                           : 'bg-slate-800 hover:bg-slate-700 border-slate-700 text-gray-400 hover:text-gray-200'
                       } ${!user ? 'opacity-60 cursor-not-allowed' : ''}`}
-                      title={!user ? 'Login to save' : 'Save'}
                     >
                       <Bookmark
                         size={18}
@@ -561,7 +617,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                       </span>
                     </button>
 
-                    {/* Comment */}
                     <button
                       type="button"
                       onClick={(e) => onCommentClick(e, selectedArticle, openComment)}
@@ -571,7 +626,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                       <span className="text-sm font-medium">Comment</span>
                     </button>
 
-                    {/* Share */}
                     <button
                       type="button"
                       onClick={(e) => onShareClick(e, selectedArticle)}
@@ -598,7 +652,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                     </a>
                   </div>
 
-                  {/* Comments list under the article */}
                   <CommentList
                     url={canonUrl(selectedArticle.link)}
                     currentUser={user}
@@ -611,7 +664,7 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
             <>
               {activeFeed==='foryou' && !recoLoading && forYou.length===0 && (
                 <div className="mb-4 text-gray-400 text-sm">
-                  No recommendations yet. Interact with a few articles (view/like/bookmark/comment) to personalize this feed.
+                  No recommendations yet. Interact with a few articles to personalize this feed.
                 </div>
               )}
 
@@ -627,7 +680,7 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                       key={index}
                       onClick={() => {
                         if (activeFeed === 'foryou') {
-                          onClickReco(article); // log click + open
+                          onClickReco(article);
                         } else {
                           handleArticleClick(article);
                         }
@@ -656,34 +709,28 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
 
                         <div className="flex items-center justify-between pt-4 border-t border-slate-800">
                           <div className="flex items-center space-x-3">
-                            {/* Like */}
                             <button
                               type="button"
                               onClick={(e) => onLikeClick(e, user, article, saveInteraction)}
                               disabled={!user}
                               className={`transition-colors ${liked ? 'text-red-400' : 'text-gray-600 hover:text-red-400'} ${!user ? 'opacity-60 cursor-not-allowed' : ''}`}
-                              title={!user ? 'Login to like' : 'Like'}
                             >
                               <Heart size={18} fill={liked ? 'currentColor' : 'none'} />
                             </button>
 
-                            {/* Save */}
                             <button
                               type="button"
                               onClick={(e) => onSaveClick(e, user, article, saveInteraction)}
                               disabled={!user}
                               className={`transition-colors ${saved ? 'text-cyan-400' : 'text-gray-600 hover:text-cyan-400'} ${!user ? 'opacity-60 cursor-not-allowed' : ''}`}
-                              title={!user ? 'Login to save' : 'Save'}
                             >
                               <Bookmark size={18} fill={saved ? 'currentColor' : 'none'} />
                             </button>
 
-                            {/* Comment */}
                             <button
                               type="button"
                               onClick={(e) => onCommentClick(e, article, openComment)}
                               className="relative text-gray-600 hover:text-amber-400 transition-colors"
-                              title="Comment"
                             >
                               <MessageCircle size={18} />
                               {cCount > 0 && (
@@ -693,12 +740,10 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                               )}
                             </button>
 
-                            {/* Share */}
                             <button
                               type="button"
                               onClick={(e) => onShareClick(e, article)}
                               className="text-gray-600 hover:text-purple-400 transition-colors"
-                              title="Share"
                             >
                               <Share2 size={18} />
                             </button>
@@ -751,7 +796,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                   >
                     <p className="text-sm whitespace-pre-wrap">{msg.text}</p>
 
-                    {/* Sources shown under bot answers */}
                     {msg.type === 'bot' && Array.isArray(msg.sources) && msg.sources.length > 0 && (
                       <div className="mt-2 text-xs text-cyan-300">
                         <div className="font-semibold mb-1">Sources:</div>

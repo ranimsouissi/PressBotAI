@@ -4,7 +4,7 @@ from app.models.article import Article
 NEWSAPI_KEY = "ecea2f396eea4fb2b277afd93fd3970f"
 NEWSAPI_URL = "https://newsapi.org/v2/everything"
 
-def fetch_newsapi_global(query="*", language="en", page_size=30):
+def fetch_newsapi_global(query="*", language="ar", page_size=30):
     params = {
         "apiKey": NEWSAPI_KEY,
         "q": query,
