@@ -7,12 +7,15 @@ import joblib
 from sklearn.feature_extraction.text import TfidfVectorizer
 from app.core import firebase
 
+db = firebase.get_db()
+
+
 router = APIRouter(prefix="/reco", tags=["reco"])
 
 # Load the saved ML components (make sure paths are correct)
-MODEL_PATH = "LM_models/svm_model.pkl"
-VECTORIZER_PATH = "LM_models/tfidf_vectorizer.pkl"
-ENCODER_PATH = "LM_models/label_encoder.pkl"
+MODEL_PATH = "app/ML_models/svm_classifier.pkl"
+VECTORIZER_PATH = "app/ML_models/tfidf_vectorizer.pkl"
+ENCODER_PATH = "app/ML_models/label_encoder.pkl"
 
 try:
     svm_model = joblib.load(MODEL_PATH)
@@ -92,13 +95,15 @@ def jaccard(a: set, b: set) -> float:
 
 def get_user_interactions(uid: str) -> List[Dict]:
     """Récupère les interactions Firestore."""
-    db = firebase.db
+    db = firebase.get_db()
+
     docs = db.collection("interactions").where("uid", "==", uid).stream()
     return [(d.to_dict() or {}) for d in docs]
 
 def get_feed_candidates(limit: int = 200) -> List[Dict]:
     """Prend les articles récents de RSS + NewsAPI (Arabic)."""
-    db = firebase.db
+    db = firebase.get_db()
+
     
     # Fetch from RSS collection (English)
     rss_docs = db.collection("rss_news").limit(limit).stream()
@@ -211,7 +216,7 @@ def for_you(uid: str, k: int = Query(K_DEFAULT, ge=1, le=50)):
     profile = build_user_profile(inter)
     
     # Get user interests
-    user_doc = firebase.db.collection("users").document(uid).get()
+    user_doc = firebase.get_db().collection("users").document(uid).get()
     user_data = user_doc.to_dict() if user_doc.exists else None
     user_interests = [i.lower() for i in (user_data.get("interests", []) if user_data else [])]
     
@@ -277,7 +282,8 @@ def recommend_by_interest(uid: str, k: int = Query(10, ge=1, le=50)):
     Recommandations basées sur les intérêts de l'utilisateur + classification ML.
     Utilise les catégories prédites par le modèle TF-IDF + SVM.
     """
-    db = firebase.db
+    db = firebase.get_db()
+
     user_doc = db.collection("users").document(uid).get()
     user_data = user_doc.to_dict() if user_doc.exists else None
 

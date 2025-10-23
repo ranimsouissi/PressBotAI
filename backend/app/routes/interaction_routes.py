@@ -18,7 +18,7 @@ class Interaction(BaseModel):
 def add_interaction(inter: Interaction):
     if inter.type not in {"like", "bookmark", "view"}:
         raise HTTPException(status_code=400, detail="Invalid type")
-    db = firebase.db
+    db = firebase.get_db()
     db.collection("interactions").add({
         "uid": inter.uid,
         "article_id": inter.article_id,
@@ -30,7 +30,7 @@ def add_interaction(inter: Interaction):
 
 @router.get("/{uid}")
 def list_interactions(uid: str) -> List[Dict[str, Any]]:
-    db = firebase.db
+    db = firebase.get_db()
     docs = db.collection("interactions").where("uid", "==", uid).stream()
     out: List[Dict[str, Any]] = []
     for d in docs:

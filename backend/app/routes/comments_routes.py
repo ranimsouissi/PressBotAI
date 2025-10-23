@@ -17,7 +17,7 @@ class CommentIn(BaseModel):
 
 @router.post("")
 def add_comment(c: CommentIn):
-    db = firebase.db
+    db = firebase.get_db()
     doc = {
         "type": "comment",
         "uid": c.uid,
@@ -33,7 +33,8 @@ def add_comment(c: CommentIn):
 
 @router.post("/counts")
 def comment_counts(urls: List[str]) -> Dict[str, Dict[str, int]]:
-    db = firebase.db
+    db = firebase.get_db()
+
     counts: Dict[str, int] = {u: 0 for u in urls}
     docs = db.collection("interactions").where("type", "==", "comment").stream()
     for d in docs:
@@ -45,7 +46,8 @@ def comment_counts(urls: List[str]) -> Dict[str, Dict[str, int]]:
 
 @router.get("/by_article")
 def by_article(url: str = Query(...)):
-    db = firebase.db
+    db = firebase.get_db()
+
     out = []
     docs = (db.collection("interactions")
               .where("type","==","comment")
@@ -71,7 +73,8 @@ class DeleteIn(BaseModel):
 
 @router.delete("/{comment_id}")
 def delete_comment(comment_id: str, body: DeleteIn):
-    db = firebase.db
+    db = firebase.get_db()
+
     ref = db.collection("interactions").document(comment_id)
     snap = ref.get()
     if not snap.exists:

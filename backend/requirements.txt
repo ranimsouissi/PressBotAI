@@ -38,3 +38,7 @@ python-multipart requests
  langdetect
 python-dotenv
 natural
+langchain
+langchain-text-splitters
+langchain-ollama
+langchain-community

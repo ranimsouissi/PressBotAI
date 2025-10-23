@@ -47,7 +47,7 @@ def get_profile(uid: str) -> Dict[str, Any]:
     Profile de base (stocké dans 'profiles') + compteurs (likes, bookmarks, comments)
     comptés dans la collection 'interactions'.
     """
-    db = firebase.db
+    db = firebase.get_db()
 
     # profil (document léger)
     ref = db.collection("profiles").document(uid)
@@ -76,7 +76,7 @@ def update_profile(uid: str, req: ProfileUpdateReq):
     """
     Mise à jour basique du profil (merge).
     """
-    db = firebase.db
+    db = firebase.get_db()
     ref = db.collection("profiles").document(uid)
     patch: Dict[str, Any] = {}
     if req.display_name is not None:
@@ -96,7 +96,7 @@ def list_saved(uid: str, limit: int = Query(50, ge=1, le=200)):
     Articles enregistrés (bookmark) depuis 'interactions'.
     Tri en mémoire sur 'timestamp' (DESC) pour éviter un index composite.
     """
-    db = firebase.db
+    db = firebase.get_db()
     q = db.collection("interactions").where("uid", "==", uid).where("type", "==", "bookmark")
     items: List[Dict[str, Any]] = []
     for d in q.stream():
@@ -112,7 +112,7 @@ def list_likes(uid: str, limit: int = Query(50, ge=1, le=200)):
     Likes depuis 'interactions'.
     Tri en mémoire sur 'timestamp' (DESC) pour éviter un index composite.
     """
-    db = firebase.db
+    db = firebase.get_db()
     q = db.collection("interactions").where("uid", "==", uid).where("type", "==", "like")
     items: List[Dict[str, Any]] = []
     for d in q.stream():
@@ -128,7 +128,7 @@ def list_comments(uid: str, limit: int = Query(50, ge=1, le=200)):
     Commentaires depuis 'interactions' (type='comment').
     Tri en mémoire sur 'timestamp' (DESC) pour éviter un index composite.
     """
-    db = firebase.db
+    db = firebase.get_db()
     q = db.collection("interactions").where("uid", "==", uid).where("type", "==", "comment")
     items: List[Dict[str, Any]] = []
     for d in q.stream():

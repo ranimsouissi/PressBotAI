@@ -2,6 +2,7 @@
 import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
+from contextlib import asynccontextmanager
 
 from app.core.metrics import TimingMiddleware
 from app.core import firebase
@@ -21,12 +22,76 @@ from app.routes import comments_routes     # ✅ comments (create/list/delete + 
 from app.routes import profile_routes      # ✅ profile (saved/likes/comments lists)
 from app.routes import auth_routes
 from app.services import rss_service
+from app.services.scheduler import start_sync_scheduler, get_scheduler  # ✅ NEW: RAG scheduler
+
 from dotenv import load_dotenv
 load_dotenv()
 
-app = FastAPI(title="PressBot API")
+FETCH_ON_STARTUP = os.getenv("FETCH_ON_STARTUP", "1") == "1"
 
-# ✅ Middleware (après création de app)
+
+# ✅ Lifespan context manager for startup/shutdown
+@asynccontextmanager
+async def lifespan(app: FastAPI):
+    """
+    Handle startup and shutdown events.
+    Starts RSS fetch and RAG sync scheduler on startup.
+    """
+    print("=" * 60)
+    print("🚀 Starting PressBot API...")
+    print("=" * 60)
+    
+    # 1. Fetch RSS on startup (existing logic)
+    if FETCH_ON_STARTUP:
+        print("\n📡 Fetching RSS news on startup...")
+        try:
+            articles, preprocessed = rss_service.fetch_rss(preprocess=True)
+            print(f"✅ Collected {len(articles)} articles | Preprocessed: {len(preprocessed)}")
+            
+            if articles:
+                firebase.save_articles_to_firebase("rss_news", articles)
+            if preprocessed:
+                firebase.save_articles_to_firebase("preprocessed_news", preprocessed)
+            print("✅ Startup news fetch complete!\n")
+        except Exception as e:
+            print(f"⚠️ RSS fetch failed: {e} - continuing startup anyway\n")
+    else:
+        print("⏭️  FETCH_ON_STARTUP=0 → skipping RSS fetch.\n")
+    
+    # 2. Start RAG sync scheduler (NEW)
+    print("🔄 Starting RAG sync scheduler...")
+    try:
+        start_sync_scheduler()
+        print("✅ RAG scheduler started (syncs every 30 minutes)\n")
+    except Exception as e:
+        print(f"⚠️ RAG scheduler failed to start: {e}\n")
+    
+    print("=" * 60)
+    print("✅ PressBot API ready!")
+    print("=" * 60)
+    
+    yield  # App is running
+    
+    # Shutdown
+    print("\n🛑 Shutting down PressBot API...")
+    try:
+        scheduler = get_scheduler()
+        scheduler.stop()
+        print("✅ RAG scheduler stopped")
+    except Exception as e:
+        print(f"⚠️ Scheduler shutdown issue: {e}")
+    print("👋 Goodbye!\n")
+
+
+# Create FastAPI app with lifespan
+app = FastAPI(
+    title="PressBot API",
+    description="News aggregation and RAG chatbot with automated synchronization",
+    version="2.0.0",
+    lifespan=lifespan
+)
+
+# ✅ Middleware
 app.add_middleware(TimingMiddleware)
 
 # ✅ CORS
@@ -51,32 +116,27 @@ app.include_router(comments_routes.router)     # ← important
 app.include_router(profile_routes.router)      # ← important
 app.include_router(auth_routes.router)
 
-FETCH_ON_STARTUP = os.getenv("FETCH_ON_STARTUP", "1") == "1"
-
-@app.on_event("startup")
-async def fetch_on_startup():
-    if not FETCH_ON_STARTUP:
-        print("⏭️  FETCH_ON_STARTUP=0 → on saute le fetch/save Firebase.")
-        return
-
-    print("📡 Fetching RSS news on startup...")
-    articles, preprocessed = rss_service.fetch_rss(preprocess=True)
-    print(f"✅ Collected {len(articles)} articles | Preprocessed: {len(preprocessed)}")
-
-    try:
-        print("🗂️  Saving to Firestore...")
-        if articles:
-            firebase.save_articles_to_firebase("rss_news", articles)
-        if preprocessed:
-            firebase.save_articles_to_firebase("preprocessed_news", preprocessed)
-        print("✅ Startup news fetch complete!")
-    except Exception as e:
-        print(f"⚠️  Firestore save skipped (reason: {e}) - continuing startup.")
 
 @app.get("/")
 def root():
-    return {"message": "🚀 PressBot API with Firebase is running!"}
+    return {
+        "message": "🚀 PressBot API with Firebase & RAG is running!",
+        "version": "2.0.0",
+        "features": [
+            "RSS news aggregation",
+            "Automated RAG synchronization (every 30 min)",
+            "Semantic search with Chroma",
+            "User interactions & comments",
+            "Multilingual support (EN/FR)"
+        ]
+    }
+
 
 @app.get("/health")
 def health():
-    return {"status": "ok"}
+    return {"status": "ok", "service": "pressbot-api"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+    uvicorn.run("app.main:app", host="0.0.0.0", port=8000, reload=True)
