@@ -3,10 +3,12 @@ import os
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 from contextlib import asynccontextmanager
-
+from fastapi.responses import FileResponse
+from pathlib import Path
+from fastapi.responses import FileResponse
 from app.core.metrics import TimingMiddleware
 from app.core import firebase
-
+from fastapi import FastAPI, HTTPException
 # 🚦 routers
 from app.routes import (
     rss_routes,
@@ -97,7 +99,7 @@ app.add_middleware(TimingMiddleware)
 # ✅ CORS
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["http://localhost:3000"],
+    allow_origins=["*"],
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -135,7 +137,13 @@ def root():
 @app.get("/health")
 def health():
     return {"status": "ok", "service": "pressbot-api"}
-
+# Serve la vidéo directement
+@app.get("/weekly_recap_{date}.mp4")
+async def get_weekly_recap(date: str):
+    path = Path(f"weekly_recap_{date}.mp4")
+    if not path.exists():
+        raise HTTPException(status_code=404, detail=f"Video not found at {path}")
+    return FileResponse(path)
 
 if __name__ == "__main__":
     import uvicorn

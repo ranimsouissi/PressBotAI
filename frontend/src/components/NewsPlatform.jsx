@@ -1,12 +1,11 @@
 import { useState, useEffect, useCallback } from 'react';
 import {
   Menu, X, Search, Bell, User, Bookmark, Heart, Share2,
-  MessageCircle, TrendingUp, ChevronRight, Send, LogOut
+  MessageCircle, TrendingUp, ChevronRight, Send, LogOut, Play, Square
 } from 'lucide-react';
 
 const API_BASE = "http://localhost:8000";
 
-// --- URL normalizer (same spirit as backend) ---
 const TRACKERS = /(utm_[^=&]+|fbclid|gclid|mc_cid|mc_eid)=[^&]*/gi;
 function canonUrl(u) {
   if (!u) return "";
@@ -16,7 +15,6 @@ function canonUrl(u) {
   return s;
 }
 
-// --- helpers ---
 async function postJSON(url, body) {
   const res = await fetch(url, {
     method: "POST",
@@ -27,7 +25,6 @@ async function postJSON(url, body) {
   return res.json();
 }
 
-// RAG call to the backend
 async function askRAG(question) {
   const res = await fetch(`${API_BASE}/rag/query`, {
     method: "POST",
@@ -38,7 +35,6 @@ async function askRAG(question) {
   return res.json();
 }
 
-// ----- UI helpers for buttons -----
 function stop(e) {
   if (!e) return;
   e.preventDefault();
@@ -75,12 +71,9 @@ async function onShareClick(e, article) {
     } else {
       window.open(url, "_blank", "noopener,noreferrer");
     }
-  } catch {
-    // user canceled share → ignore
-  }
+  } catch {}
 }
 
-// Mock CommentList component
 function CommentList({ url, currentUser, onDeleted }) {
   return (
     <div className="mt-8 pt-8 border-t border-slate-800">
@@ -92,12 +85,9 @@ function CommentList({ url, currentUser, onDeleted }) {
 
 export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
   const [articles, setArticles] = useState([]);
-
-  // --- Reco state ---
   const [forYou, setForYou] = useState([]);
   const [recoLoading, setRecoLoading] = useState(false);
   const [lastImpressionKey, setLastImpressionKey] = useState(null);
-
   const [loading, setLoading] = useState(true);
   const [selectedArticle, setSelectedArticle] = useState(null);
   const [sidebarOpen, setSidebarOpen] = useState(true);
@@ -105,23 +95,20 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
   const [searchQuery, setSearchQuery] = useState('');
   const [activeFeed, setActiveFeed] = useState('all');
   const [selectedLanguage, setSelectedLanguage] = useState('all');
-
   const [chatMessages, setChatMessages] = useState([
     { type: 'bot', text: "Hi! Ask me about the news and I'll answer with sources." }
   ]);
   const [chatInput, setChatInput] = useState('');
   const [sending, setSending] = useState(false);
-
   const [userInteractions, setUserInteractions] = useState({
     likes: new Set(),
     bookmarks: new Set(),
     views: new Set()
   });
-
-  // --- Comments state ---
   const [commentOpenFor, setCommentOpenFor] = useState(null);
   const [commentText, setCommentText] = useState("");
   const [commentCounts, setCommentCounts] = useState({});
+  const [isVideoPlaying, setIsVideoPlaying] = useState(true);
   
   const handleCommentDeleted = (url) => {
     setCommentCounts(prev => ({
@@ -130,16 +117,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     }));
   };
 
-  const categories = [
-    { id: 'all', name: 'All News', icon: TrendingUp },
-    { id: 'politics', name: 'Politics', icon: TrendingUp },
-    { id: 'technology', name: 'Technology', icon: TrendingUp },
-    { id: 'business', name: 'Business', icon: TrendingUp },
-    { id: 'sports', name: 'Sports', icon: TrendingUp },
-    { id: 'entertainment', name: 'Entertainment', icon: TrendingUp }
-  ];
-
-  // ----- Data fetchers -----
   const fetchUserInteractions = useCallback(async () => {
     if (!user) return;
     try {
@@ -187,9 +164,7 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
       if (data && data.counts) {
         setCommentCounts(prev => ({ ...prev, ...data.counts }));
       }
-    } catch {
-      // silent
-    }
+    } catch {}
   }, []);
 
   const fetchForYou = useCallback(async () => {
@@ -247,7 +222,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     if (baseList.length) loadCommentCounts(baseList);
   }, [activeFeed, forYou, articles, loadCommentCounts]);
 
-  // ----- Interactions -----
   const handleArticleClick = async (article) => {
     setSelectedArticle(article);
     if (user) await saveInteraction(article, 'view');
@@ -299,15 +273,16 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     window.open(item.link, "_blank", "noopener,noreferrer");
   };
 
-  // ----- Comment modal handlers -----
   const openComment = (article) => {
     setCommentOpenFor(article);
     setCommentText("");
   };
+  
   const closeComment = () => {
     setCommentOpenFor(null);
     setCommentText("");
   };
+  
   const submitComment = async () => {
     if (!user || !commentOpenFor || !commentText.trim()) return;
     const url = canonUrl(commentOpenFor.link);
@@ -327,7 +302,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     }
   };
 
-  // ----- Chat RAG -----
   const sendChatMessage = async () => {
     const text = chatInput.trim();
     if (!text || sending) return;
@@ -362,7 +336,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     }
   };
 
-  // ----- Language Detection -----
   const detectLanguage = (article) => {
     if (article.language) {
       return article.language.toLowerCase();
@@ -381,7 +354,23 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
     return 'en';
   };
 
-  // ----- Filtering & feed switch -----
+  const playVideo = () => {
+    const video = document.querySelector('#weekly-recap-video');
+    if (video) {
+      video.play();
+      setIsVideoPlaying(true);
+    }
+  };
+
+  const stopVideo = () => {
+    const video = document.querySelector('#weekly-recap-video');
+    if (video) {
+      video.pause();
+      video.currentTime = 0;
+      setIsVideoPlaying(false);
+    }
+  };
+
   const baseList = activeFeed === 'foryou' ? forYou : articles;
   
   const filteredList = baseList.filter(article => {
@@ -402,7 +391,16 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
 
   return (
     <div className="min-h-screen bg-gray-900">
-      {/* Top Navigation */}
+      <style>{`
+        @keyframes marquee {
+          0% { transform: translateX(0%); }
+          100% { transform: translateX(-50%); }
+        }
+        .animate-marquee {
+          animation: marquee 30s linear infinite;
+        }
+      `}</style>
+      
       <nav className="bg-slate-900 border-b border-slate-800 sticky top-0 z-40 shadow-xl">
         <div className="max-w-7xl mx-auto px-4">
           <div className="flex items-center justify-between h-16">
@@ -417,6 +415,10 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
               <h1 className="text-2xl font-bold bg-gradient-to-r from-cyan-400 to-blue-500 bg-clip-text text-transparent">
                 PressBot
               </h1>
+              <div className="flex items-center gap-2 ml-3 px-3 py-1 bg-red-600 rounded-full">
+                <span className="w-2 h-2 bg-white rounded-full animate-pulse"></span>
+                <span className="text-xs font-bold text-white uppercase">Live</span>
+              </div>
             </div>
 
             <div className="flex-1 max-w-2xl mx-8">
@@ -459,7 +461,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
             </div>
           </div>
 
-          {/* Feed Switch & Language Filter */}
           <div className="flex items-center gap-2 pb-3">
             <button
               type="button"
@@ -481,7 +482,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
               </span>
             )}
             
-            {/* Language Filter */}
             <div className="ml-auto flex items-center gap-2">
               <span className="text-xs text-gray-500">Language:</span>
               <button
@@ -517,8 +517,142 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
         </div>
       </nav>
 
+      {!selectedArticle && (
+        <div className="bg-red-600 text-white overflow-hidden">
+          <div className="flex items-center h-10">
+            <div className="px-4 bg-red-700 h-full flex items-center font-bold text-sm uppercase tracking-wide whitespace-nowrap">
+              Breaking News
+            </div>
+            <div className="flex-1 overflow-hidden relative">
+              <div className="animate-marquee whitespace-nowrap py-2 px-4">
+                {filteredList.slice(0, 5).map((article, idx) => (
+                  <span key={idx} className="inline-block mx-8">
+                    <span className="font-semibold">{article.source}</span>: {article.title}
+                  </span>
+                ))}
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {!selectedArticle && (
+        <div className="relative w-full h-[550px] overflow-hidden border-b border-slate-800">
+          <img
+            src="https://images.unsplash.com/photo-1504711434969-e33886168f5c?w=1200&h=800&fit=crop"
+            alt="News Background"
+            className="absolute inset-0 w-full h-full object-cover"
+            style={{ filter: 'brightness(0.4)' }}
+          />
+          
+          <div className="absolute inset-0 bg-gradient-to-t from-gray-900 via-gray-900/50 to-transparent"></div>
+          
+          <div className="relative z-10 h-full max-w-7xl mx-auto px-8 flex flex-col justify-end pb-12">
+            <div className="max-w-3xl">
+            
+
+              <span className="inline-block px-4 py-1.5 bg-red-600 text-white text-xs font-bold uppercase tracking-wider rounded mb-4">
+                Weekly Recap
+              </span>
+              <h2 className="text-5xl font-bold text-white mb-4 leading-tight">
+                Your Personalized News Highlights
+              </h2>
+              <p className="text-xl text-gray-200 mb-6 leading-relaxed">
+                Stay informed with the most important stories curated just for you
+              </p>
+              <div className="flex items-center gap-4">
+                <button
+                  type="button"
+                  onClick={() => setActiveFeed('foryou')}
+                  className="px-6 py-3 bg-red-600 hover:bg-red-700 text-white font-semibold rounded transition-colors"
+                >
+                  Explore Your Feed
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setChatOpen(true)}
+                  className="px-6 py-3 bg-white/10 hover:bg-white/20 backdrop-blur-sm text-white font-semibold rounded border border-white/20 transition-colors"
+                >
+                  Ask AI Assistant
+                </button>
+              </div>
+            </div>
+          </div>
+          
+          <div className="absolute bottom-4 left-1/2 transform -translate-x-1/2 z-10 animate-bounce">
+            <ChevronRight className="rotate-90 text-white/60" size={24} />
+          </div>
+        </div>
+      )}
+
+      {!selectedArticle && (
+        <div className="relative w-full bg-slate-900 border-b border-slate-800">
+          <div className="max-w-7xl mx-auto px-8 py-6">
+            <div className="flex items-center justify-between mb-4">
+              <div className="flex items-center gap-3">
+                <span className="inline-block px-3 py-1 bg-red-600 text-white text-xs font-bold uppercase tracking-wider rounded">
+                  Weekly Recap
+                </span>
+                <h2 className="text-2xl font-bold text-white">
+                  Top News This Week
+                </h2>
+              </div>
+             
+            </div>
+            
+            <div className="relative w-full h-[400px] rounded-xl overflow-hidden shadow-2xl">
+              <video
+                id="weekly-recap-video"
+                loop
+                playsInline
+                className="absolute inset-0 w-full h-full object-cover"
+              >
+                <source src="http://localhost:8000/weekly_recap_2025-10-26.mp4" type="video/mp4" />
+              </video>
+              
+              <div className="absolute inset-0 bg-gradient-to-t from-black/80 via-transparent to-transparent"></div>
+              
+              <div className="absolute top-4 right-4 flex gap-2 z-20">
+                <button
+                  type="button"
+                  onClick={playVideo}
+                  disabled={isVideoPlaying}
+                  className="p-3 bg-black/50 hover:bg-black/70 backdrop-blur-sm text-white rounded-full transition-all hover:scale-110 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Play"
+                >
+                  <Play size={24} />
+                </button>
+                <button
+                  type="button"
+                  onClick={stopVideo}
+                  disabled={!isVideoPlaying}
+                  className="p-3 bg-black/50 hover:bg-black/70 backdrop-blur-sm text-white rounded-full transition-all hover:scale-110 disabled:opacity-50 disabled:cursor-not-allowed"
+                  title="Stop"
+                >
+                  <Square size={24} />
+                </button>
+              </div>
+              
+              <div className="absolute bottom-0 left-0 right-0 p-6">
+                <div className="flex items-center gap-2 mb-2">
+                  <span className="px-2 py-1 bg-red-600 text-white text-xs font-bold uppercase rounded">
+                    Video
+                  </span>
+                  <span className="text-sm text-gray-300">Weekly Highlights</span>
+                </div>
+                <h3 className="text-2xl font-bold text-white mb-2">
+                  Your Personalized News Summary
+                </h3>
+                <p className="text-gray-300 text-sm">
+                  Key stories and developments that matter to you this week
+                </p>
+              </div>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="flex max-w-7xl mx-auto">
-        {/* Sidebar */}
         <aside className={`${sidebarOpen ? 'w-64' : 'w-0'} transition-all duration-300 overflow-hidden bg-slate-900 border-r border-slate-800 h-[calc(100vh-4rem)] sticky top-16`}>
           <div className="p-4">
             <h2 className="text-xs font-semibold text-gray-500 uppercase mb-4 tracking-wider">Your Interests</h2>
@@ -544,7 +678,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
           </div>
         </aside>
 
-        {/* Main Content */}
         <main className="flex-1 p-6">
           {loading ? (
             <div className="flex flex-col items-center justify-center h-64">
@@ -668,8 +801,101 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
                 </div>
               )}
 
+              {filteredList.length > 0 && (
+                <>
+                  <div className="mb-8">
+                    {(() => {
+                      const featured = filteredList[0];
+                      const linkKey = canonUrl(featured.link);
+                      const liked = userInteractions.likes.has(linkKey);
+                      const saved = userInteractions.bookmarks.has(linkKey);
+                      const cCount = commentCounts[linkKey] || 0;
+
+                      return (
+                        <article
+                          onClick={() => {
+                            if (activeFeed === 'foryou') {
+                              onClickReco(featured);
+                            } else {
+                              handleArticleClick(featured);
+                            }
+                          }}
+                          className="bg-slate-900 rounded-xl shadow-2xl overflow-hidden hover:shadow-cyan-500/10 transition-all cursor-pointer group border border-slate-800 hover:border-slate-700"
+                        >
+                          <div className="p-8">
+                            <div className="flex items-center gap-3 mb-4">
+                              <span className="text-xs font-bold text-red-500 bg-red-500 bg-opacity-10 px-3 py-1 rounded uppercase border border-red-500 border-opacity-20">
+                                Featured
+                              </span>
+                              <span className="text-xs font-semibold text-cyan-400 bg-cyan-500 bg-opacity-10 px-3 py-1 rounded uppercase border border-cyan-500 border-opacity-20">
+                                {featured.source}
+                              </span>
+                              <span className="text-xs text-gray-500">
+                                {new Date(featured.published).toLocaleDateString()}
+                              </span>
+                            </div>
+
+                            <h2 className="text-3xl font-bold text-white mb-4 leading-tight group-hover:text-cyan-400 transition-colors">
+                              {featured.title}
+                            </h2>
+
+                            {featured.summary && (
+                              <p className="text-base text-gray-400 mb-6 leading-relaxed line-clamp-4">
+                                {featured.summary}
+                              </p>
+                            )}
+
+                            <div className="flex items-center gap-4">
+                              <button
+                                type="button"
+                                onClick={(e) => onLikeClick(e, user, featured, saveInteraction)}
+                                disabled={!user}
+                                className={`flex items-center gap-2 transition-colors ${liked ? 'text-red-400' : 'text-gray-600 hover:text-red-400'} ${!user ? 'opacity-60 cursor-not-allowed' : ''}`}
+                              >
+                                <Heart size={20} fill={liked ? 'currentColor' : 'none'} />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => onSaveClick(e, user, featured, saveInteraction)}
+                                disabled={!user}
+                                className={`flex items-center gap-2 transition-colors ${saved ? 'text-cyan-400' : 'text-gray-600 hover:text-cyan-400'} ${!user ? 'opacity-60 cursor-not-allowed' : ''}`}
+                              >
+                                <Bookmark size={20} fill={saved ? 'currentColor' : 'none'} />
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => onCommentClick(e, featured, openComment)}
+                                className="relative text-gray-600 hover:text-amber-400 transition-colors flex items-center gap-1"
+                              >
+                                <MessageCircle size={20} />
+                                {cCount > 0 && <span className="text-sm">{cCount}</span>}
+                              </button>
+
+                              <button
+                                type="button"
+                                onClick={(e) => onShareClick(e, featured)}
+                                className="text-gray-600 hover:text-purple-400 transition-colors"
+                              >
+                                <Share2 size={20} />
+                              </button>
+                            </div>
+                          </div>
+                        </article>
+                      );
+                    })()}
+                  </div>
+
+                  <div className="flex items-center justify-between mb-6">
+                    <h3 className="text-2xl font-bold text-white">Latest Stories</h3>
+                    <div className="h-px flex-1 bg-gradient-to-r from-slate-800 to-transparent ml-6"></div>
+                  </div>
+                </>
+              )}
+
               <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-                {filteredList.map((article, index) => {
+                {filteredList.slice(1).map((article, index) => {
                   const linkKey = canonUrl(article.link);
                   const liked = userInteractions.likes.has(linkKey);
                   const saved = userInteractions.bookmarks.has(linkKey);
@@ -760,7 +986,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
         </main>
       </div>
 
-      {/* Chat Button */}
       <div className="fixed bottom-6 right-6 z-50">
         {chatOpen ? (
           <div className="bg-slate-900 border border-slate-800 rounded-2xl shadow-2xl w-96 h-[500px] flex flex-col">
@@ -855,7 +1080,6 @@ export default function NewsPlatform({ user, onLogout, onOpenProfile }) {
         )}
       </div>
 
-      {/* Comment Modal */}
       {commentOpenFor && (
         <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/50">
           <div className="bg-slate-900 border border-slate-800 rounded-xl w-full max-w-lg p-4">

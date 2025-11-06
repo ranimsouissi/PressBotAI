@@ -42,3 +42,11 @@ langchain
 langchain-text-splitters
 langchain-ollama
 langchain-community
+edge-tts
+opencv-python
+ffmpeg-python
+mutagen
+numpy
+requests
+langgraph
+langchain_ollama
